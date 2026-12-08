@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Decklog Viewer</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 13px/1.4 "Segoe UI", sans-serif; background: #1d1f26; color: #e8e8ea; }
+  header { position: sticky; top: 0; z-index: 2; background: #1d1f26; padding: 4px 6px; border-bottom: 1px solid #363944; }
+  .row { display: flex; gap: 4px; margin-bottom: 4px; }
+  .row:last-of-type { margin-bottom: 0; }
+  input, select, button { font: inherit; color: inherit; background: #2b2e38; border: 1px solid #434756; border-radius: 4px; padding: 2px 6px; }
+  input, select { flex: 1; min-width: 0; }
+  #site { flex: none; }
+  #decks { flex: 2; }
+  button { cursor: pointer; white-space: nowrap; }
+  button:disabled { opacity: .45; cursor: default; }
+  #onair { align-items: center; }
+  #onair img { width: 22px; height: 30px; object-fit: contain; }
+  #onair img[hidden] { display: none; }
+  #onair-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #a9adba; }
+  #rotate { background: none; border: 0; padding: 0 3px; font-size: 13px; color: #a9adba; }
+  #rotate:disabled { visibility: hidden; }
+  #hide { background: #c93645; border-color: #ff6b78; font-weight: 600; padding: 4px 10px; }
+  #hide:disabled { background: #2b2e38; border-color: #434756; }
+  #delete.armed { background: #c93645; border-color: #ff6b78; }
+  #stats.live { border-color: #ff4655; box-shadow: 0 0 8px #ff4655; }
+  #status { color: #a9adba; overflow-wrap: anywhere; font-size: 12px; }
+  #status:empty { display: none; }
+  #status.error { color: #ff8c8c; }
+  /* Never takes the mouse, so it cannot get in the way of a click. */
+  #preview { position: fixed; z-index: 3; pointer-events: none; background: #111; border: 1px solid #666b7c; border-radius: 6px; box-shadow: 0 4px 18px #000c; overflow: hidden; }
+  #preview[hidden] { display: none; }
+  #preview img { position: absolute; left: 50%; top: 50%; object-fit: contain; }
+  main { padding: 8px; }
+  h2 { font-size: 12px; margin: 10px 0 6px; color: #a9adba; text-transform: uppercase; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(82px, 1fr)); gap: 6px; }
+  .card { position: relative; padding: 0; border: 2px solid transparent; background: #2b2e38; aspect-ratio: 5 / 7; overflow: hidden; white-space: normal; }
+  .card img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .card span.name { display: block; padding: 4px; font-size: 11px; }
+  .card span.count { position: absolute; right: 2px; bottom: 2px; background: #000c; border-radius: 3px; padding: 0 5px; }
+  .card.live { border-color: #ff4655; box-shadow: 0 0 8px #ff4655; }
+</style>
+</head>
+<body>
+<header>
+  <div class="row">
+    <select id="site" aria-label="Site to import from">
+      <option value="en">EN</option>
+      <option value="jp">JP</option>
+      <option value="ja">JP (EN Site)</option>
+    </select>
+    <input id="link" placeholder="URL or deck code">
+    <button id="import">Import</button>
+  </div>
+  <div class="row">
+    <select id="decks" aria-label="Imported deck"></select>
+    <input id="filter" placeholder="Filter">
+    <button id="delete" title="Delete the selected deck" disabled>Delete</button>
+  </div>
+  <div class="row" id="onair">
+    <img id="onair-img" alt="" hidden>
+    <div id="onair-name">Nothing on screen</div>
+    <button id="rotate" title="Rotate the card on screen" aria-label="Rotate the card on screen" disabled>↻</button>
+    <button id="stats" disabled>Stats</button>
+    <button id="theme"></button>
+    <button id="hide" disabled>Remove card</button>
+  </div>
+  <div id="status"></div>
+</header>
+<main id="cards"></main>
+<div id="preview" hidden><img alt=""></div>
+
+<script src="/stats.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let deck = null, visible = null, busy = false;
+
+async function api(path, body) {
+  const options = body === undefined ? {} : {
+    method: 'POST',
+    headers: { 'X-Bushi': '1', 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  };
+  let res;
+  try { res = await fetch(path, options); }
+  catch { throw new Error('Cannot reach the card server. Is it running?'); }
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+function status(text, isError) {
+  $('status').textContent = text;
+  $('status').className = isError ? 'error' : '';
+}
+
+// Rotation is remembered per card, so a sideways card is already turned next time.
+const rotationKey = (folder, file) => `rotate:${folder}/${file}`;
+const rotationOf = (folder, file) => Number(localStorage.getItem(rotationKey(folder, file))) || 0;
+const imageUrl = (folder, card) => `/img/${folder}/${card.idx}?v=${encodeURIComponent(card.file)}`;
+
+let previewTimer = null;
+function hidePreview() {
+  clearTimeout(previewTimer);
+  $('preview').hidden = true;
+}
+
+function showCardPreview(button, card) {
+  // Use the picture's own shape: some cards are stored landscape.
+  const thumb = button.querySelector('img');
+  const natural = thumb && thumb.naturalWidth ? thumb.naturalWidth / thumb.naturalHeight : 5 / 7;
+  showPreview(button, imageUrl(deck.folder, card), natural, rotationOf(deck.folder, card.file), 460);
+}
+
+// Large view of a picture, placed in whichever free space is biggest so the button stays visible.
+// natural is its width / height; longest is the biggest either side may be.
+function showPreview(button, src, natural, turned, longest) {
+  const box = $('preview'), img = box.firstElementChild;
+  const at = button.getBoundingClientRect(), gap = 6;
+  const sides = [
+    { name: 'left',  w: at.left - 2 * gap,                h: innerHeight - 2 * gap },
+    { name: 'right', w: innerWidth - at.right - 2 * gap,  h: innerHeight - 2 * gap },
+    { name: 'above', w: innerWidth - 2 * gap,             h: at.top - 2 * gap },
+    { name: 'below', w: innerWidth - 2 * gap,             h: innerHeight - at.bottom - 2 * gap }
+  ];
+  const ratio = turned % 180 ? 1 / natural : natural;    // width / height as seen
+  for (const s of sides) {
+    s.height = Math.max(0, Math.min(s.h, s.w / ratio, ratio > 1 ? longest / ratio : longest));
+  }
+  const best = sides.reduce((a, b) => b.height > a.height ? b : a);
+  const height = Math.max(best.height, 120), width = height * ratio;
+  const clamp = (v, max) => Math.max(gap, Math.min(v, max - gap));
+  let left = clamp(at.left + at.width / 2 - width / 2, innerWidth - width);
+  let top = clamp(at.top + at.height / 2 - height / 2, innerHeight - height);
+  if (best.name === 'left') left = at.left - gap - width;
+  if (best.name === 'right') left = at.right + gap;
+  if (best.name === 'above') top = at.top - gap - height;
+  if (best.name === 'below') top = at.bottom + gap;
+  Object.assign(box.style, { left: left + 'px', top: top + 'px', width: width + 'px', height: height + 'px' });
+  Object.assign(img.style, {
+    width: (turned % 180 ? height : width) + 'px',
+    height: (turned % 180 ? width : height) + 'px',
+    transform: `translate(-50%, -50%) rotate(${turned}deg)`
+  });
+  img.src = src;
+  box.hidden = false;
+}
+
+function render() {
+  hidePreview();
+  const main = $('cards');
+  main.textContent = '';
+  if (!deck) return;
+  const term = $('filter').value.trim().toLowerCase();
+  let grid = null, section = null;
+  for (const card of deck.cards) {
+    if (term && !(card.name + ' ' + card.number).toLowerCase().includes(term)) continue;
+    if (card.section !== section) {
+      section = card.section;
+      const heading = document.createElement('h2');
+      heading.textContent = section;
+      grid = document.createElement('div');
+      grid.className = 'grid';
+      main.append(heading, grid);
+    }
+    const button = document.createElement('button');
+    button.className = 'card';
+    button.dataset.idx = card.idx;
+    button.setAttribute('aria-label', `${card.number} ${card.name}`);
+    const img = document.createElement('img');
+    img.alt = card.name;
+    img.src = imageUrl(deck.folder, card);
+    button.onmouseenter = () => {
+      hidePreview();
+      // Short delay, so sweeping the mouse across the grid does not flash previews.
+      previewTimer = setTimeout(() => { if (button.querySelector('img')) showCardPreview(button, card); }, 350);
+    };
+    button.onmouseleave = hidePreview;
+    img.onerror = () => {
+      const label = document.createElement('span');
+      label.className = 'name';
+      label.textContent = card.name;
+      img.replaceWith(label);
+    };
+    const count = document.createElement('span');
+    count.className = 'count';
+    count.textContent = '×' + card.count;
+    button.append(img, count);
+    button.onclick = () => { hidePreview(); toggle(card); };
+    grid.append(button);
+  }
+  highlight();
+}
+
+function highlight() {
+  for (const button of document.querySelectorAll('.card')) {
+    button.classList.toggle('live', !!visible && !!deck &&
+      visible.folder === deck.folder && visible.idx === Number(button.dataset.idx));
+  }
+  const showingStats = !!visible && visible.type === 'stats';
+  $('hide').disabled = !visible;
+  $('hide').textContent = showingStats ? 'Remove stats' : 'Remove card';
+  $('rotate').disabled = !visible || showingStats;
+  $('stats').disabled = busy || !deck;
+  $('stats').classList.toggle('live', showingStats && !!deck && visible.folder === deck.folder);
+  $('onair-name').textContent = visible ? visible.name : 'Nothing on screen';
+  $('onair-name').title = visible ? `On screen: ${visible.name}` : '';
+  const thumb = $('onair-img');
+  thumb.hidden = !visible || showingStats;
+  // Only reassign when the card changes, so the once-a-second refresh does not reload it.
+  const src = visible && !showingStats ? `/img/${visible.folder}/${visible.idx}` : '';
+  if (src && thumb.getAttribute('src') !== src) thumb.src = src;
+  if (!src) thumb.removeAttribute('src');
+}
+
+// Delete takes two clicks. (Pop-up confirm boxes are unreliable inside OBS docks.)
+let armedTimer = null;
+function disarmDelete() {
+  clearTimeout(armedTimer);
+  armedTimer = null;
+  $('delete').classList.remove('armed');
+  $('delete').textContent = 'Delete';
+  $('delete').disabled = busy || !deck;
+}
+
+async function deleteDeck() {
+  if (busy || !deck) return;
+  if (!armedTimer) {
+    $('delete').classList.add('armed');
+    $('delete').textContent = 'Confirm?';
+    status(`This deletes "${deck.title || deck.folder}" and its exported images.`);
+    armedTimer = setTimeout(() => { disarmDelete(); status(''); }, 4000);
+    return;
+  }
+  const { folder, title } = deck;
+  busy = true;
+  disarmDelete();
+  try {
+    await api('/api/delete', { folder });
+    deck = null;
+    localStorage.removeItem('deck');
+    visible = (await api('/api/state')).visible;
+    render();
+    highlight();
+    await refreshDecks();
+    status(`Deleted "${title || folder}".`);
+  } catch (e) {
+    status(e.message, true);
+  } finally {
+    busy = false;
+    disarmDelete();
+  }
+}
+
+// Games with stats, matching Test-StatsSupport in stats.ps1.
+const statsGames = ['VG', 'WS', 'SVE', 'HOCG'];
+const siteOfFolder = folder => folder.endsWith('-jp') ? 'jp' : folder.endsWith('-ja') ? 'ja' : 'en';
+let refreshArmedFor = null;
+
+// Light or dark stats picture. The choice is sent with each show, so the overlay follows the dock.
+let darkStats = localStorage.getItem('statsDark') === '1';
+function labelTheme() {
+  // The button names the mode the picture is in now.
+  $('theme').textContent = darkStats ? 'Dark' : 'Light';
+  $('theme').title = `Stats picture is ${darkStats ? 'dark' : 'light'}. Press to switch to ${darkStats ? 'light' : 'dark'}.`;
+}
+async function toggleTheme() {
+  darkStats = !darkStats;
+  localStorage.setItem('statsDark', darkStats ? '1' : '0');
+  labelTheme();
+  if (!visible || visible.type !== 'stats') return;
+  // Redraw the picture that is on screen now.
+  try {
+    visible = (await api('/api/show-stats', { folder: visible.folder, dark: darkStats })).visible;
+    highlight();
+  } catch (e) { status(e.message, true); }
+}
+
+async function toggleStats() {
+  hidePreview();
+  if (busy || !deck) return;
+  try {
+    if (visible && visible.type === 'stats' && visible.folder === deck.folder) {
+      visible = (await api('/api/hide', {})).visible;
+      return highlight();
+    }
+    if (!statsGames.includes(deck.game)) {
+      return status('Stats are available for Vanguard, Weiss Schwarz, Shadowverse: Evolve and hololive decks only.', true);
+    }
+    const folder = deck.folder;
+    if (!deck.stats) {
+      // Reading the deck again can change it, so ask first (second press).
+      if (refreshArmedFor !== folder) {
+        refreshArmedFor = folder;
+        setTimeout(() => { refreshArmedFor = null; }, 6000);
+        return status('This deck has no stats yet. Press Stats again to re-read it from Deck Log.');
+      }
+      refreshArmedFor = null;
+      await importDeck(deck.code, siteOfFolder(folder));
+      if (!deck || deck.folder !== folder || !deck.stats) return;   // the status line says why
+    }
+    visible = (await api('/api/show-stats', { folder, dark: darkStats })).visible;
+    status('');
+    highlight();
+  } catch (e) { status(e.message, true); }
+}
+
+async function toggle(card) {
+  const idx = card.idx;
+  const isLive = visible && visible.folder === deck.folder && visible.idx === idx;
+  try {
+    const state = isLive ? await api('/api/hide', {})
+      : await api('/api/show', { folder: deck.folder, idx, rotate: rotationOf(deck.folder, card.file) });
+    visible = state.visible;
+    highlight();
+  } catch (e) { status(e.message, true); }
+}
+
+async function refreshDecks() {
+  const list = await api('/api/decks');
+  $('decks').textContent = '';
+  $('decks').add(new Option(list.length ? 'Choose an imported deck…' : 'No decks imported yet', ''));
+  for (const d of list) $('decks').add(new Option(`${d.title || 'Untitled'} (${d.folder}, ${d.game})`, d.folder));
+  if (deck) $('decks').value = deck.folder;
+}
+
+async function openDeck(folder) {
+  deck = await api('/api/deck/' + encodeURIComponent(folder));
+  localStorage.setItem('deck', folder);
+  $('decks').value = folder;
+  disarmDelete();
+  render();
+}
+
+// Images are fetched one per request so that show/hide keeps working during an import.
+async function importDeck(link, site) {
+  if (busy || !link) return;
+  busy = true;
+  $('stats').disabled = true;
+  disarmDelete();
+  $('import').disabled = $('decks').disabled = $('site').disabled = true;
+  try {
+    status('Reading deck list…');
+    const imported = await api('/api/import', { link, site: site || $('site').value });
+    let failed = 0, inARow = 0, lastError = '';
+    for (let i = 0; i < imported.cards.length; i++) {
+      status(`Downloading card ${i + 1} of ${imported.cards.length}…`);
+      try {
+        await api('/api/download', { folder: imported.folder, idx: imported.cards[i].idx });
+        inARow = 0;
+      } catch (e) {
+        failed++;
+        lastError = e.message;
+        // The card site is probably down: do not wait out a timeout for every remaining card.
+        if (++inARow === 3) { failed += imported.cards.length - i - 1; break; }
+      }
+    }
+    await openDeck(imported.folder);
+    await refreshDecks();
+    if (failed) status(`${failed} card image(s) not downloaded (${lastError}) Press Import again to retry.`, true);
+    else status(`Exported ${imported.cards.length} cards to decks\\${imported.folder}`);
+  } catch (e) {
+    status(e.message, true);
+  } finally {
+    busy = false;
+    $('import').disabled = $('decks').disabled = $('site').disabled = false;
+    disarmDelete();
+    highlight();
+  }
+}
+
+// When a full link is pasted, move the dropdown to the site the link points at.
+function siteFromLink(link) {
+  const m = link.match(/^(?:https?:\/\/)?(?:www\.)?(decklog(?:-en)?)\.bushiroad\.com\/(ja\/)?view\//i);
+  if (!m) return null;
+  return m[1].toLowerCase() === 'decklog' ? 'jp' : m[2] ? 'ja' : 'en';
+}
+function rememberSite() { localStorage.setItem('site', $('site').value); }
+$('site').value = localStorage.getItem('site') || 'en';
+if (!$('site').value) $('site').value = 'en';
+$('site').onchange = () => {
+  // A pasted link for a different site would override the choice, so clear it.
+  const linked = siteFromLink($('link').value.trim());
+  if (linked && linked !== $('site').value) $('link').value = '';
+  rememberSite();
+};
+$('link').oninput = () => {
+  const linked = siteFromLink($('link').value.trim());
+  if (linked) { $('site').value = linked; rememberSite(); }
+};
+
+$('import').onclick = () =>importDeck($('link').value.trim());
+$('link').onkeydown = e => { if (e.key === 'Enter') importDeck($('link').value.trim()); };
+$('decks').onchange = () => {
+  if ($('decks').value) return openDeck($('decks').value).catch(e => status(e.message, true));
+  deck = null;          // the placeholder entry closes the current deck
+  disarmDelete();
+  render();
+};
+$('delete').onclick = deleteDeck;
+$('stats').onclick = toggleStats;
+$('theme').onclick = toggleTheme;
+labelTheme();
+$('stats').onmouseenter = () => {
+  hidePreview();
+  previewTimer = setTimeout(() => {
+    if (!deck || !deck.stats) return;
+    const canvas = drawStats(deck.stats, darkStats);
+    showPreview($('stats'), canvas.toDataURL(), canvas.width / canvas.height, 0, 640);
+  }, 350);
+};
+$('stats').onmouseleave = hidePreview;
+$('filter').oninput = render;
+addEventListener('scroll', hidePreview, { passive: true });
+document.documentElement.onmouseleave = hidePreview;
+$('rotate').onclick = async () => {
+  if (!visible) return;
+  const { folder, idx, file } = visible;
+  const rotate = ((visible.rotate || 0) + 90) % 360;
+  try {
+    visible = (await api('/api/show', { folder, idx, rotate })).visible;
+    localStorage.setItem(rotationKey(folder, file), rotate);
+    highlight();
+  } catch (e) { status(e.message, true); }
+};
+$('hide').onclick = async () => {
+  try { visible = (await api('/api/hide', {})).visible; highlight(); }
+  catch (e) { status(e.message, true); }
+};
+
+// Keeps the highlight correct when the card is hidden by the OBS hotkey.
+setInterval(async () => {
+  try { visible = (await api('/api/state')).visible; highlight(); } catch {}
+}, 1000);
+
+(async () => {
+  try {
+    await refreshDecks();
+    const last = localStorage.getItem('deck');
+    if (last && [...$('decks').options].some(o => o.value === last)) await openDeck(last);
+  } catch (e) { status(e.message, true); }
+})();
+</script>
+</body>
+</html>

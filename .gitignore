@@ -1,0 +1,11 @@
+# Downloaded decks: card art belongs to Bushiroad and other rights holders, never commit it
+decks/
+
+# Logs
+*.log
+
+# Build output (run standalone\build.cmd to make it)
+*.exe
+
+# Local tool settings
+.claude/

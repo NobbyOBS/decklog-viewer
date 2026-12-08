@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Decklog Viewer Overlay</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+  img { position: absolute; left: 50%; top: 50%; width: 100vw; height: 100vh; object-fit: contain;
+        opacity: 0; transform: translate(-50%, -50%) rotate(var(--angle, 0deg)) scale(.94);
+        transition: opacity .25s, transform .25s, width .25s, height .25s; }
+  /* Turned a quarter: swap the box so the whole card still fits inside the source. */
+  img.sideways { width: 100vh; height: 100vw; }
+  img.on { opacity: 1; transform: translate(-50%, -50%) rotate(var(--angle, 0deg)); }
+</style>
+</head>
+<body>
+<script src="/stats.js"></script>
+<script>
+let revision = null, current = null;
+
+function remove() {
+  if (!current) return;
+  const old = current;
+  current = null;
+  old.classList.remove('on');
+  setTimeout(() => old.remove(), 300);
+}
+
+// The angle only ever increases while a card is up, so 270 -> 0 turns forwards, not back.
+function turn(img, rotate) {
+  const angle = Number(img.dataset.angle || 0);
+  const next = angle + ((rotate - angle) % 360 + 360) % 360;
+  img.dataset.angle = next;
+  img.style.setProperty('--angle', next + 'deg');
+  img.classList.toggle('sideways', rotate % 180 !== 0);
+}
+
+function show(card) {
+  const stats = card.type === 'stats';
+  // The revision is part of a stats key, so a re-imported deck is redrawn.
+  const key = stats ? `${card.folder}/stats/${card.revision}` : `${card.folder}/${card.idx}/${card.file}`;
+  // Same card with a new rotation: turn it in place instead of fading it in again.
+  if (current && current.dataset.key === key) return turn(current, card.rotate || 0);
+  const img = new Image();
+  img.dataset.key = key;
+  turn(img, card.rotate || 0);
+  img.onload = () => {
+    if (card.revision !== revision) return;   // superseded while loading
+    remove();
+    document.body.append(img);
+    img.offsetWidth;                          // start the transition from hidden
+    img.classList.add('on');
+    current = img;
+  };
+  if (!stats) {
+    img.src = `/img/${card.folder}/${card.idx}?r=${card.revision}`;
+    return;
+  }
+  fetch(`/api/deck/${card.folder}`, { cache: 'no-store' })
+    .then(res => res.json())
+    .then(deck => {
+      if (card.revision === revision) img.src = drawStats(deck.stats, card.dark).toDataURL();
+    })
+    .catch(() => { if (card.revision === revision) remove(); });
+}
+
+async function poll() {
+  try {
+    const state = await (await fetch('/api/state', { cache: 'no-store' })).json();
+    if (state.revision !== revision) {
+      revision = state.revision;
+      if (state.visible) show({ ...state.visible, revision });
+      else remove();
+    }
+  } catch {
+    remove();            // server gone: never leave a card stuck on stream
+    revision = null;
+  }
+  setTimeout(poll, 200);
+}
+poll();
+</script>
+</body>
+</html>

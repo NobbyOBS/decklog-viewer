@@ -1,0 +1,48 @@
+name: Release
+
+# Pushing a tag such as v1.0.0 builds both downloads and publishes a release.
+# "Run workflow" on the Actions tab only builds them, so you can check without publishing.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build Decklog Viewer.exe
+        shell: cmd
+        run: call "Decklog Viewer\build.cmd"
+
+      - name: Zip the two programs
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # The viewer download needs only the program and its instructions, not the source.
+          New-Item -ItemType Directory 'package\Decklog Viewer', dist | Out-Null
+          Copy-Item 'Decklog Viewer\Decklog Viewer.exe', 'Decklog Viewer\README.md' 'package\Decklog Viewer'
+          Compress-Archive 'package\Decklog Viewer' 'dist\Decklog-Viewer.zip'
+          # A fresh checkout holds only tracked files, so no decks or logs can end up in here.
+          Compress-Archive 'Decklog Viewer OBS Plugin' 'dist\Decklog-Viewer-OBS-Plugin.zip'
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: downloads
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $notes = 'Windows only. Before unzipping, right-click the zip > Properties > Unblock. When updating, replace the program files and keep your decks folder.'
+          gh release create $env:GITHUB_REF_NAME dist\Decklog-Viewer.zip dist\Decklog-Viewer-OBS-Plugin.zip --verify-tag --title "Decklog Viewer $env:GITHUB_REF_NAME" --notes $notes --generate-notes
