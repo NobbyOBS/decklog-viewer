@@ -1,0 +1,7 @@
+{"game":"WS","deck_param1":"N","deck_param2":"t1","s_list2":{"t1":"Sample Title"},
+ "list":[
+  {"num":4,"slot":0,"g_param":{"g0":0,"g1":1,"g4":0}},
+  {"num":3,"slot":0,"g_param":{"g0":1,"g2":1}},
+  {"num":8,"slot":0,"g_param":{"g0":2,"g3":1,"g4":2}},
+  {"num":2,"slot":0,"g_param":{"g0":3,"g1":1,"g4":1}}
+ ]}

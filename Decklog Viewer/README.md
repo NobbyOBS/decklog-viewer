@@ -18,6 +18,23 @@ Double-click **`Decklog Viewer.exe`**. If it is not there yet, double-click `bui
 4. **Filter cards** searches by name or card number. **Open folder** shows the image files.
 5. **Delete** removes the selected deck and its images permanently, after asking.
 
+## Sorting, copying and saving
+
+- **Sort by** reorders the cards within each section. What is offered depends on the game: grade
+  (Vanguard); level, cost and colour (Weiss Schwarz); cost and class (Shadowverse: Evolve); bloom level
+  and colour (hololive); count (every game). A deck imported before sorting was added has to be read
+  from Deck Log again for everything except count; the program asks first.
+- **Copy list** puts the deck list on the clipboard as text, one line per card: `4x NUMBER Name`.
+- **Save picture** saves the whole deck as one PNG, in the current sort order and light or dark theme.
+
+## Compare two decks
+
+In **Settings**, set **Second deck (compare)** to **Show**. The second deck appears to the right of
+the large card with its own drop-down. Click a card on either side to see it in the middle. Cards
+whose number of copies differs are shown in orange, marked **only here** or with the other deck's
+count. Cards are matched by card number, so a reprint with a different number counts as different.
+Sorting and filtering apply to both sides.
+
 ## Deck stats
 
 Choose a deck and press **Stats** (**Esc** closes the window). It shows the same figures as the
@@ -46,13 +63,15 @@ Press **Settings**, make your choices, then **Save**:
 
 - **Default site for deck codes:** **EN**, **JP**, or **JP (EN Site)**.
 - **Appearance:** **Light** or **Dark**.
+- **Second deck (compare):** **Hide** or **Show**.
 
-Both are remembered in `decks\settings.json`. In dark mode the card list's scroll bar and the delete
+These are remembered in `decks\settings.json`. In dark mode the card list's scroll bar and the delete
 confirmation box stay light.
 
 ## Files
 
-Images are saved in `decks\<CODE>\` next to the program, one file per card entry. Decks imported
+Images are saved in `decks\<CODE>\` next to the program, named like
+`NUMBER Name (3f9a1c2e).png`. Importing again never touches files you added yourself. Decks imported
 in Decklog Viewer OBS Plugin are kept separately; to see one here, copy its folder from the plugin's `decks`
 folder into this program's `decks` folder and restart.
 
@@ -60,7 +79,7 @@ You can move `Decklog Viewer.exe` anywhere; it makes its `decks` folder beside i
 
 ## Rebuild
 
-After editing `DeckViewer.cs`, `Settings.cs` or `Stats.cs`, close the program and run `build.cmd`. It uses the C# compiler that
+After editing any of the `.cs` files, close the program and run `build.cmd`. It uses the C# compiler that
 comes with Windows.
 
 Deck Log has no public API, so a change on Bushiroad's side could stop imports working. Card images

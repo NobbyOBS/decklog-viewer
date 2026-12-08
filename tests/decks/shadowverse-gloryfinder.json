@@ -1,0 +1,7 @@
+{"game":"SVE","deck_param1":"G","deck_param2":"",
+ "list":[
+  {"num":1,"slot":1,"g_param":{"g0":5,"g1":1}},
+  {"num":1,"slot":0,"g_param":{"g0":2,"g1":1}},
+  {"num":1,"slot":0,"g_param":{"g0":3,"g2":1}}
+ ],
+ "sub_list":[]}

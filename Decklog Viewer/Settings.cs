@@ -16,6 +16,7 @@ namespace DeckViewer
 
         public string site { get; set; }     // used for a bare deck code; a full link names its own site
         public string theme { get; set; }    // "light" or "dark"
+        public bool compare { get; set; }    // show a second deck beside the large card
 
         public Settings() { site = "en"; theme = "light"; }
 
@@ -31,6 +32,7 @@ namespace DeckViewer
                 var saved = new JavaScriptSerializer().Deserialize<Settings>(File.ReadAllText(path, Encoding.UTF8));
                 if (Array.IndexOf(SiteKeys, saved.site) >= 0) result.site = saved.site;
                 if (saved.theme == "dark") result.theme = "dark";
+                result.compare = saved.compare;
             }
             catch (Exception) { }
             return result;
@@ -38,7 +40,7 @@ namespace DeckViewer
 
         public void Save(string path)
         {
-            File.WriteAllText(path, new JavaScriptSerializer().Serialize(new { site, theme }), new UTF8Encoding(false));
+            File.WriteAllText(path, new JavaScriptSerializer().Serialize(new { site, theme, compare }), new UTF8Encoding(false));
         }
     }
 
@@ -121,6 +123,7 @@ namespace DeckViewer
     {
         readonly ComboBox site = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
         readonly ComboBox theme = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+        readonly ComboBox second = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
 
         public SettingsForm(Settings current, float scale)
         {
@@ -131,15 +134,17 @@ namespace DeckViewer
             MaximizeBox = MinimizeBox = false;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(px(360), px(130));
+            ClientSize = new Size(px(360), px(164));
 
             site.Items.AddRange(Settings.SiteNames);
             site.SelectedIndex = Math.Max(0, Array.IndexOf(Settings.SiteKeys, current.site));
             theme.Items.AddRange(new object[] { "Light", "Dark" });
             theme.SelectedIndex = current.Dark ? 1 : 0;
+            second.Items.AddRange(new object[] { "Hide", "Show" });
+            second.SelectedIndex = current.compare ? 1 : 0;
 
-            var labels = new[] { "Default site for deck codes", "Appearance" };
-            var choices = new[] { site, theme };
+            var labels = new[] { "Default site for deck codes", "Appearance", "Second deck (compare)" };
+            var choices = new[] { site, theme, second };
             for (var i = 0; i < choices.Length; i++)
             {
                 Controls.Add(new Label { Text = labels[i], Bounds = new Rectangle(px(12), px(16 + i * 34), px(180), px(22)) });
@@ -147,8 +152,8 @@ namespace DeckViewer
                 Controls.Add(choices[i]);
             }
 
-            var save = new Button { Text = "Save", DialogResult = DialogResult.OK, Bounds = new Rectangle(px(170), px(88), px(85), px(28)) };
-            var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Bounds = new Rectangle(px(263), px(88), px(85), px(28)) };
+            var save = new Button { Text = "Save", DialogResult = DialogResult.OK, Bounds = new Rectangle(px(170), px(122), px(85), px(28)) };
+            var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Bounds = new Rectangle(px(263), px(122), px(85), px(28)) };
             Controls.Add(save);
             Controls.Add(cancel);
             AcceptButton = save;
@@ -163,7 +168,8 @@ namespace DeckViewer
             get
             {
                 return new Settings {
-                    site = Settings.SiteKeys[site.SelectedIndex], theme = theme.SelectedIndex == 1 ? "dark" : "light" };
+                    site = Settings.SiteKeys[site.SelectedIndex], theme = theme.SelectedIndex == 1 ? "dark" : "light",
+                    compare = second.SelectedIndex == 1 };
             }
         }
     }

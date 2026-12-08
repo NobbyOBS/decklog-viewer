@@ -1,0 +1,26 @@
+hololive
+Deck Construction Rules: Standard
+
+Bloom Level
+  Debut: 6
+  1st: 4
+  2nd: 0
+  Spot: 2
+
+Color
+  White: 6
+  Green: 2
+  Red: 2
+  Blue: 4
+  Purple: 0
+  Yellow: 0
+  Neutral: 0
+
+holomem: 12
+└ Buzz holomem: 4
+Support: 5
+└ LIMITED: 5
+17 / 50 pcs
+
+Cheer: 20
+20 / 20 pcs

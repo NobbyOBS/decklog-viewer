@@ -1,0 +1,15 @@
+weiss-schwarz
+Deck Construction Rules: Neo Standard
+Neo-Standard Title: Sample Title
+
+Color
+  Yellow: 4
+  Green: 3
+  Red: 8
+  Blue: 2
+
+Character: 6
+Event: 3
+Climax: 8
+Number of Soul Trigger Icons: 18
+17 / 50 pcs

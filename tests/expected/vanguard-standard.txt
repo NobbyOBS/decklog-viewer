@@ -1,0 +1,15 @@
+vanguard-standard
+Regulation: Standard
+Nation: Sample Nation
+
+Grade
+  0: 4
+  1: 3
+  2: 2
+  3: 1
+  4+: 0
+
+Normal Unit: 6
+Trigger Unit: 4
+Order: 2
+12 / 50 pcs

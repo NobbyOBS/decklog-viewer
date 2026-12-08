@@ -25,7 +25,14 @@
   #hide { background: #c93645; border-color: #ff6b78; font-weight: 600; padding: 4px 10px; }
   #hide:disabled { background: #2b2e38; border-color: #434756; }
   #delete.armed { background: #c93645; border-color: #ff6b78; }
-  #stats.live { border-color: #ff4655; box-shadow: 0 0 8px #ff4655; }
+  #stats.live, #decklist.live { border-color: #ff4655; box-shadow: 0 0 8px #ff4655; }
+  .tab { flex: 1; font-weight: 600; }
+  .tab.current { background: #46507a; border-color: #8f9be0; }
+  .tab.on-air::after { content: " ●"; color: #ff4655; }
+  label { display: flex; align-items: center; gap: 4px; white-space: nowrap; cursor: pointer; padding-left: 4px; }
+  label input { flex: none; margin: 0; }
+  #show button { flex: 1; }
+  #show #theme { flex: none; }
   #status { color: #a9adba; overflow-wrap: anywhere; font-size: 12px; }
   #status:empty { display: none; }
   #status.error { color: #ff8c8c; }
@@ -46,6 +53,11 @@
 <body>
 <header>
   <div class="row">
+    <button class="tab current" id="tab1">Player 1</button>
+    <button class="tab" id="tab2">Player 2</button>
+    <label title="Take each card or picture off screen after 15 seconds"><input type="checkbox" id="autohide">Auto-hide 15s</label>
+  </div>
+  <div class="row">
     <select id="site" aria-label="Site to import from">
       <option value="en">EN</option>
       <option value="jp">JP</option>
@@ -63,9 +75,12 @@
     <img id="onair-img" alt="" hidden>
     <div id="onair-name">Nothing on screen</div>
     <button id="rotate" title="Rotate the card on screen" aria-label="Rotate the card on screen" disabled>↻</button>
-    <button id="stats" disabled>Stats</button>
-    <button id="theme"></button>
     <button id="hide" disabled>Remove card</button>
+  </div>
+  <div class="row" id="show">
+    <button id="stats" disabled>Stats</button>
+    <button id="decklist" disabled>Deck list</button>
+    <button id="theme"></button>
   </div>
   <div id="status"></div>
 </header>
@@ -76,6 +91,26 @@
 <script>
 const $ = id => document.getElementById(id);
 let deck = null, visible = null, busy = false;
+
+// The dock controls one player at a time. Each keeps its own chosen deck and screen slot.
+let player = 1;
+let states = [{ visible: null }, { visible: null }];
+const deckKey = (who = player) => who === 1 ? 'deck' : 'deck2';
+let autoHide = localStorage.getItem('autoHide') !== '0';
+
+function take(state) {
+  states = state.players;
+  visible = states[player - 1].visible;
+}
+// Everything that puts something on screen goes through here.
+async function present(path, body, who = player) {
+  take(await api(path, { player: who, autoHide, ...body }));
+  highlight();
+}
+async function clearScreen() {
+  take(await api('/api/hide', { player }));
+  highlight();
+}
 
 async function api(path, body) {
   const options = body === undefined ? {} : {
@@ -199,18 +234,26 @@ function highlight() {
     button.classList.toggle('live', !!visible && !!deck &&
       visible.folder === deck.folder && visible.idx === Number(button.dataset.idx));
   }
-  const showingStats = !!visible && visible.type === 'stats';
+  const type = visible ? visible.type || 'card' : null;
+  const isCard = type === 'card';
   $('hide').disabled = !visible;
-  $('hide').textContent = showingStats ? 'Remove stats' : 'Remove card';
-  $('rotate').disabled = !visible || showingStats;
-  $('stats').disabled = busy || !deck;
-  $('stats').classList.toggle('live', showingStats && !!deck && visible.folder === deck.folder);
-  $('onair-name').textContent = visible ? visible.name : 'Nothing on screen';
-  $('onair-name').title = visible ? `On screen: ${visible.name}` : '';
+  $('hide').textContent = type === 'stats' ? 'Remove stats' : type === 'deck' ? 'Remove list' : 'Remove card';
+  $('rotate').disabled = !isCard;
+  for (const [id, shows] of [['stats', 'stats'], ['decklist', 'deck']]) {
+    $(id).disabled = busy || !deck;
+    $(id).classList.toggle('live', type === shows && !!deck && visible.folder === deck.folder);
+  }
+  for (const who of [1, 2]) {
+    $(`tab${who}`).classList.toggle('current', who === player);
+    $(`tab${who}`).classList.toggle('on-air', !!states[who - 1].visible);
+  }
+  const left = visible && states[player - 1].hidesIn;
+  $('onair-name').textContent = visible ? (left ? `${left}s · ` : '') + visible.name : 'Nothing on screen';
+  $('onair-name').title = visible ? `Player ${player} on screen: ${visible.name}` : '';
   const thumb = $('onair-img');
-  thumb.hidden = !visible || showingStats;
+  thumb.hidden = !isCard;
   // Only reassign when the card changes, so the once-a-second refresh does not reload it.
-  const src = visible && !showingStats ? `/img/${visible.folder}/${visible.idx}` : '';
+  const src = isCard ? `/img/${visible.folder}/${visible.idx}` : '';
   if (src && thumb.getAttribute('src') !== src) thumb.src = src;
   if (!src) thumb.removeAttribute('src');
 }
@@ -240,8 +283,10 @@ async function deleteDeck() {
   try {
     await api('/api/delete', { folder });
     deck = null;
-    localStorage.removeItem('deck');
-    visible = (await api('/api/state')).visible;
+    for (const who of [1, 2]) {
+      if (localStorage.getItem(deckKey(who)) === folder) localStorage.removeItem(deckKey(who));
+    }
+    take(await api('/api/state'));
     render();
     highlight();
     await refreshDecks();
@@ -259,22 +304,36 @@ const statsGames = ['VG', 'WS', 'SVE', 'HOCG'];
 const siteOfFolder = folder => folder.endsWith('-jp') ? 'jp' : folder.endsWith('-ja') ? 'ja' : 'en';
 let refreshArmedFor = null;
 
-// Light or dark stats picture. The choice is sent with each show, so the overlay follows the dock.
+// Light or dark for the stats and deck list pictures. The choice is sent with each show.
 let darkStats = localStorage.getItem('statsDark') === '1';
 function labelTheme() {
-  // The button names the mode the picture is in now.
+  // The button names the mode the pictures are in now.
   $('theme').textContent = darkStats ? 'Dark' : 'Light';
-  $('theme').title = `Stats picture is ${darkStats ? 'dark' : 'light'}. Press to switch to ${darkStats ? 'light' : 'dark'}.`;
+  $('theme').title = `Stats and deck list are ${darkStats ? 'dark' : 'light'}. Press to switch to ${darkStats ? 'light' : 'dark'}.`;
 }
 async function toggleTheme() {
   darkStats = !darkStats;
   localStorage.setItem('statsDark', darkStats ? '1' : '0');
   labelTheme();
-  if (!visible || visible.type !== 'stats') return;
-  // Redraw the picture that is on screen now.
+  // Redraw any picture that is on screen now, for either player.
   try {
-    visible = (await api('/api/show-stats', { folder: visible.folder, dark: darkStats })).visible;
-    highlight();
+    for (const who of [1, 2]) {
+      const shown = states[who - 1].visible;
+      if (!shown || !shown.type) continue;
+      await present(`/api/show-${shown.type}`, { folder: shown.folder, dark: darkStats }, who);
+    }
+  } catch (e) { status(e.message, true); }
+}
+
+const isShowing = type => !!visible && visible.type === type && !!deck && visible.folder === deck.folder;
+
+async function toggleDeckList() {
+  hidePreview();
+  if (busy || !deck) return;
+  try {
+    if (isShowing('deck')) return await clearScreen();
+    await present('/api/show-deck', { folder: deck.folder, dark: darkStats });
+    status('');
   } catch (e) { status(e.message, true); }
 }
 
@@ -282,10 +341,7 @@ async function toggleStats() {
   hidePreview();
   if (busy || !deck) return;
   try {
-    if (visible && visible.type === 'stats' && visible.folder === deck.folder) {
-      visible = (await api('/api/hide', {})).visible;
-      return highlight();
-    }
+    if (isShowing('stats')) return await clearScreen();
     if (!statsGames.includes(deck.game)) {
       return status('Stats are available for Vanguard, Weiss Schwarz, Shadowverse: Evolve and hololive decks only.', true);
     }
@@ -301,9 +357,8 @@ async function toggleStats() {
       await importDeck(deck.code, siteOfFolder(folder));
       if (!deck || deck.folder !== folder || !deck.stats) return;   // the status line says why
     }
-    visible = (await api('/api/show-stats', { folder, dark: darkStats })).visible;
+    await present('/api/show-stats', { folder, dark: darkStats });
     status('');
-    highlight();
   } catch (e) { status(e.message, true); }
 }
 
@@ -311,11 +366,28 @@ async function toggle(card) {
   const idx = card.idx;
   const isLive = visible && visible.folder === deck.folder && visible.idx === idx;
   try {
-    const state = isLive ? await api('/api/hide', {})
-      : await api('/api/show', { folder: deck.folder, idx, rotate: rotationOf(deck.folder, card.file) });
-    visible = state.visible;
-    highlight();
+    if (isLive) await clearScreen();
+    else await present('/api/show', { folder: deck.folder, idx, rotate: rotationOf(deck.folder, card.file) });
   } catch (e) { status(e.message, true); }
+}
+
+// Switching player brings up that player's deck and what is on their screen.
+async function switchPlayer(who) {
+  if (busy || who === player) return;
+  player = who;
+  visible = states[player - 1].visible;
+  deck = null;
+  refreshArmedFor = null;
+  disarmDelete();
+  status('');
+  $('filter').value = '';
+  $('decks').value = '';
+  render();
+  highlight();
+  const saved = localStorage.getItem(deckKey());
+  if (saved && [...$('decks').options].some(o => o.value === saved)) {
+    try { await openDeck(saved); } catch (e) { status(e.message, true); }
+  }
 }
 
 async function refreshDecks() {
@@ -327,8 +399,11 @@ async function refreshDecks() {
 }
 
 async function openDeck(folder) {
-  deck = await api('/api/deck/' + encodeURIComponent(folder));
-  localStorage.setItem('deck', folder);
+  const who = player;
+  const opened = await api('/api/deck/' + encodeURIComponent(folder));
+  localStorage.setItem(deckKey(who), folder);
+  if (who !== player) return;          // switched player while it was loading
+  deck = opened;
   $('decks').value = folder;
   disarmDelete();
   render();
@@ -338,9 +413,9 @@ async function openDeck(folder) {
 async function importDeck(link, site) {
   if (busy || !link) return;
   busy = true;
-  $('stats').disabled = true;
+  $('stats').disabled = $('decklist').disabled = true;
   disarmDelete();
-  $('import').disabled = $('decks').disabled = $('site').disabled = true;
+  $('import').disabled = $('decks').disabled = $('site').disabled = $('tab1').disabled = $('tab2').disabled = true;
   try {
     status('Reading deck list…');
     const imported = await api('/api/import', { link, site: site || $('site').value });
@@ -365,7 +440,7 @@ async function importDeck(link, site) {
     status(e.message, true);
   } finally {
     busy = false;
-    $('import').disabled = $('decks').disabled = $('site').disabled = false;
+    $('import').disabled = $('decks').disabled = $('site').disabled = $('tab1').disabled = $('tab2').disabled = false;
     disarmDelete();
     highlight();
   }
@@ -402,6 +477,16 @@ $('decks').onchange = () => {
 $('delete').onclick = deleteDeck;
 $('stats').onclick = toggleStats;
 $('theme').onclick = toggleTheme;
+$('decklist').onclick = toggleDeckList;
+$('tab1').onclick = () => switchPlayer(1);
+$('tab2').onclick = () => switchPlayer(2);
+$('autohide').checked = autoHide;
+$('autohide').onchange = async () => {
+  autoHide = $('autohide').checked;
+  localStorage.setItem('autoHide', autoHide ? '1' : '0');
+  try { take(await api('/api/auto-hide', { on: autoHide })); highlight(); }
+  catch (e) { status(e.message, true); }
+};
 labelTheme();
 $('stats').onmouseenter = () => {
   hidePreview();
@@ -420,25 +505,26 @@ $('rotate').onclick = async () => {
   const { folder, idx, file } = visible;
   const rotate = ((visible.rotate || 0) + 90) % 360;
   try {
-    visible = (await api('/api/show', { folder, idx, rotate })).visible;
+    await present('/api/show', { folder, idx, rotate });
     localStorage.setItem(rotationKey(folder, file), rotate);
-    highlight();
   } catch (e) { status(e.message, true); }
 };
 $('hide').onclick = async () => {
-  try { visible = (await api('/api/hide', {})).visible; highlight(); }
+  try { await clearScreen(); }
   catch (e) { status(e.message, true); }
 };
 
 // Keeps the highlight correct when the card is hidden by the OBS hotkey.
 setInterval(async () => {
-  try { visible = (await api('/api/state')).visible; highlight(); } catch {}
+  try { take(await api('/api/state')); highlight(); } catch {}
 }, 1000);
 
 (async () => {
   try {
     await refreshDecks();
-    const last = localStorage.getItem('deck');
+    take(await api('/api/state'));
+    highlight();
+    const last = localStorage.getItem(deckKey());
     if (last && [...$('decks').options].some(o => o.value === last)) await openDeck(last);
   } catch (e) { status(e.message, true); }
 })();

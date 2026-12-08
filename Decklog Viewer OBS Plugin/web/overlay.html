@@ -15,7 +15,10 @@
 </head>
 <body>
 <script src="/stats.js"></script>
+<script src="/decklist.js"></script>
 <script>
+// Browser source URL: /overlay is Player 1, /overlay?player=2 is Player 2.
+const player = new URLSearchParams(location.search).get('player') === '2' ? 2 : 1;
 let revision = null, current = null;
 
 function remove() {
@@ -36,9 +39,9 @@ function turn(img, rotate) {
 }
 
 function show(card) {
-  const stats = card.type === 'stats';
-  // The revision is part of a stats key, so a re-imported deck is redrawn.
-  const key = stats ? `${card.folder}/stats/${card.revision}` : `${card.folder}/${card.idx}/${card.file}`;
+  const drawn = card.type === 'stats' || card.type === 'deck';
+  // The revision is part of a drawn picture's key, so it is redrawn after any change.
+  const key = drawn ? `${card.folder}/${card.type}/${card.revision}` : `${card.folder}/${card.idx}/${card.file}`;
   // Same card with a new rotation: turn it in place instead of fading it in again.
   if (current && current.dataset.key === key) return turn(current, card.rotate || 0);
   const img = new Image();
@@ -52,21 +55,24 @@ function show(card) {
     img.classList.add('on');
     current = img;
   };
-  if (!stats) {
+  if (!drawn) {
     img.src = `/img/${card.folder}/${card.idx}?r=${card.revision}`;
     return;
   }
   fetch(`/api/deck/${card.folder}`, { cache: 'no-store' })
     .then(res => res.json())
-    .then(deck => {
-      if (card.revision === revision) img.src = drawStats(deck.stats, card.dark).toDataURL();
+    .then(async deck => {
+      const canvas = card.type === 'stats'
+        ? drawStats(deck.stats, card.dark)
+        : await drawDeckList(deck, innerWidth, innerHeight, card.dark);
+      if (card.revision === revision) img.src = canvas.toDataURL();
     })
     .catch(() => { if (card.revision === revision) remove(); });
 }
 
 async function poll() {
   try {
-    const state = await (await fetch('/api/state', { cache: 'no-store' })).json();
+    const state = (await (await fetch('/api/state', { cache: 'no-store' })).json()).players[player - 1];
     if (state.revision !== revision) {
       revision = state.revision;
       if (state.visible) show({ ...state.visible, revision });

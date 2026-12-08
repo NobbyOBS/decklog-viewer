@@ -1,0 +1,10 @@
+{"game":"SVE","deck_param1":"N","deck_param2":"c1","s_list2":{"c1":"Sample Class"},
+ "list":[
+  {"num":3,"slot":0,"g_param":{"g0":1,"g1":1}},
+  {"num":2,"slot":0,"g_param":{"g0":8,"g2":1}},
+  {"num":1,"slot":0,"g_param":{"g0":0,"g3":1}}
+ ],
+ "sub_list":[
+  {"num":3,"slot":0,"g_param":{"g4":1}},
+  {"num":1,"slot":0,"g_param":{"g5":1}}
+ ]}

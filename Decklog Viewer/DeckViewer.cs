@@ -32,6 +32,11 @@ namespace DeckViewer
         public int count { get; set; }
         public string url { get; set; }
         public string file { get; set; }
+        // For sorting; -1 or empty when the game has no such value.
+        public int grade { get; set; }          // Vanguard grade, Weiss Schwarz level, hololive bloom level
+        public int cost { get; set; }
+        public int colour { get; set; }
+        public string colourName { get; set; }  // Shadowverse class
     }
 
     public class Deck
@@ -42,6 +47,7 @@ namespace DeckViewer
         public string game { get; set; }
         public List<Card> cards { get; set; }
         public DeckStats stats { get; set; }   // null for unsupported games and decks imported before stats existed
+        public bool sortValues { get; set; }   // false for decks imported before sorting existed
         public override string ToString()
         {
             return (string.IsNullOrEmpty(title) ? "Untitled" : title) + "  (" + folder + ", " + game + ")";
@@ -125,11 +131,7 @@ namespace DeckViewer
             return new[] { site, m.Groups[3].Value.ToUpperInvariant() };
         }
 
-        static string SafeName(string text)
-        {
-            var clean = Regex.Replace(text, "[\\\\/:*?\"<>|\\x00-\\x1f]", "_").Trim(' ', '.');
-            return clean.Length > 60 ? clean.Substring(0, 60).Trim(' ', '.') : clean;
-        }
+
 
         static string Text(IDictionary<string, object> map, string key)
         {
@@ -181,6 +183,7 @@ namespace DeckViewer
         {
             var site = Sites[key];
             var cards = new List<Card>();
+            var items = new List<IDictionary<string, object>>();   // Deck Log's entry for each card
             var sections = new[] {
                 new[] { "p_list", "Ride / Leader / Oshi" }, new[] { "list", "Main deck" }, new[] { "sub_list", "Sub deck" } };
 
@@ -192,13 +195,11 @@ namespace DeckViewer
                 {
                     var img = Text(item, "img").TrimStart('/');
                     if (img.Length == 0 || img.Contains("..") || img.Contains(":") || img.Contains("\\")) continue;
-                    var ext = Path.GetExtension(img).ToLowerInvariant();
-                    if (!new[] { ".png", ".jpg", ".jpeg", ".webp", ".gif" }.Contains(ext)) ext = ".png";
-                    var index = cards.Count;
+                    items.Add(item);
                     cards.Add(new Card {
-                        idx = index, section = section[1], number = Text(item, "card_number"), name = Text(item, "name"),
+                        idx = cards.Count, section = section[1], number = Text(item, "card_number"), name = Text(item, "name"),
                         count = Number(item, "num"), url = img,
-                        file = (index + 1).ToString("D3") + " " + SafeName(Text(item, "card_number") + " " + Text(item, "name")) + ext });
+                        file = CardFiles.Name(Text(item, "card_number"), Text(item, "name"), img) });
                 }
             }
             if (cards.Count == 0) throw new Exception("Deck " + code + " was not found (private, deleted, or on the other language site).");
@@ -206,21 +207,21 @@ namespace DeckViewer
             string game;
             if (!site.Games.TryGetValue(Number(data, "game_title_id"), out game) || !site.Images.ContainsKey(game))
                 throw new Exception("Unsupported game (id " + Text(data, "game_title_id") + ").");
-            foreach (var card in cards) card.url = site.Images[game] + card.url;
+            for (var i = 0; i < cards.Count; i++)
+            {
+                cards[i].url = site.Images[game] + cards[i].url;
+                DeckTools.ReadSortValues(cards[i], game, items[i]);
+            }
 
             var deck = new Deck {
                 folder = key == "en" ? code : code + "-" + key, code = code, title = Text(data, "title"), game = game, cards = cards,
-                stats = DeckStats.Build(game, data) };
+                stats = DeckStats.Build(game, data), sortValues = true };
 
             var dir = FolderPath(deck.folder);
             Directory.CreateDirectory(dir);
-            // Remove images left over from an earlier version of this deck.
-            var keep = new HashSet<string>(cards.Select(c => c.file), StringComparer.OrdinalIgnoreCase);
-            foreach (var old in Directory.GetFiles(dir))
-            {
-                var name = Path.GetFileName(old);
-                if (Regex.IsMatch(name, @"^\d{3} ") && !keep.Contains(name)) File.Delete(old);
-            }
+            // No readable earlier list means nothing to rename or delete.
+            var previous = Read(deck.folder);
+            CardFiles.Update(dir, previous == null ? new List<Card>() : previous.cards, cards);
             File.WriteAllText(Path.Combine(dir, "deck.json"), json.Serialize(deck), new UTF8Encoding(false));
             return deck;
         }
@@ -240,19 +241,20 @@ namespace DeckViewer
             }
         }
 
+        Deck Read(string folder)
+        {
+            try
+            {
+                var deck = json.Deserialize<Deck>(File.ReadAllText(Path.Combine(FolderPath(folder), "deck.json"), Encoding.UTF8));
+                return deck != null && deck.cards != null && deck.folder == folder ? deck : null;
+            }
+            catch (Exception) { return null; }   // not a deck folder
+        }
+
         public List<Deck> List()
         {
-            var result = new List<Deck>();
-            foreach (var dir in new DirectoryInfo(Root).GetDirectories().OrderByDescending(d => d.LastWriteTime))
-            {
-                try
-                {
-                    var deck = json.Deserialize<Deck>(File.ReadAllText(Path.Combine(FolderPath(dir.Name), "deck.json"), Encoding.UTF8));
-                    if (deck != null && deck.cards != null && deck.folder == dir.Name) result.Add(deck);
-                }
-                catch (Exception) { }   // not a deck folder
-            }
-            return result;
+            return new DirectoryInfo(Root).GetDirectories().OrderByDescending(d => d.LastWriteTime)
+                .Select(d => Read(d.Name)).Where(d => d != null).ToList();
         }
 
         // Removes only the files this program created. Anything else in the folder is left alone.
@@ -296,6 +298,18 @@ namespace DeckViewer
         readonly Button delete = new Button { Text = "Delete" };
         readonly Button openFolder = new Button { Text = "Open folder" };
         readonly Button statistics = new Button { Text = "Stats" };
+        readonly ComboBox sort = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+        readonly Button copyList = new Button { Text = "Copy list" };
+        readonly Button savePicture = new Button { Text = "Save picture" };
+        readonly ComboBox otherDecks = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Top };
+        readonly ListView otherGrid = new ListView { View = View.LargeIcon, MultiSelect = false, HideSelection = false, ShowItemToolTips = true };
+        readonly ImageList otherThumbs = new ImageList { ColorDepth = ColorDepth.Depth32Bit };
+        readonly SplitContainer split = new SplitContainer { Dock = DockStyle.Fill };
+        readonly SplitContainer compareSplit = new SplitContainer { Dock = DockStyle.Fill };
+        // Small copies of the card images, so sorting and filtering do not reload every file.
+        readonly Dictionary<string, Bitmap> thumbnails = new Dictionary<string, Bitmap>();
+        ListView active;            // whichever list the large card was last chosen from
+        bool filling;
         readonly ListView grid = new ListView { View = View.LargeIcon, MultiSelect = false, HideSelection = false, ShowItemToolTips = true };
         readonly PictureBox picture = new PictureBox { SizeMode = PictureBoxSizeMode.Zoom };
         readonly Label caption = new Label { TextAlign = ContentAlignment.MiddleCenter, AutoEllipsis = true };
@@ -330,9 +344,15 @@ namespace DeckViewer
             var importRow = Row(px, new Control[] { link, import, options }, new[] { 0, 90, 100 });
             var deckRow = Row(px, new Control[] { decks, filter, statistics, delete, openFolder }, new[] { 0, 180, 80, 80, 100 });
 
-            thumbs.ImageSize = new Size(Math.Min(256, px(90)), Math.Min(256, px(126)));
+            var toolRow = Row(px, new Control[] { new Label { Text = "Sort by", TextAlign = ContentAlignment.MiddleRight }, sort,
+                new Label(), copyList, savePicture }, new[] { 60, 140, 0, 90, 110 });
+
+            thumbs.ImageSize = otherThumbs.ImageSize = new Size(Math.Min(256, px(90)), Math.Min(256, px(126)));
             grid.LargeImageList = thumbs;
             grid.Dock = DockStyle.Fill;
+            otherGrid.LargeImageList = otherThumbs;
+            otherGrid.Dock = DockStyle.Fill;
+            active = grid;
 
             var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = px(34), WrapContents = false };
             foreach (var button in new[] { previous, next }) { button.Size = new Size(px(48), px(28)); buttons.Controls.Add(button); }
@@ -344,27 +364,37 @@ namespace DeckViewer
             caption.Height = px(26);
             picture.Dock = DockStyle.Fill;
 
-            var split = new SplitContainer { Dock = DockStyle.Fill, SplitterWidth = px(6) };
+            // Left: the deck. Middle: the large card. Right: the second deck, when comparing.
+            split.SplitterWidth = compareSplit.SplitterWidth = px(6);
             split.Panel1.Controls.Add(grid);
-            split.Panel2.Controls.Add(picture);
-            split.Panel2.Controls.Add(caption);
-            split.Panel2.Controls.Add(buttons);
+            split.Panel2.Controls.Add(compareSplit);
+            compareSplit.Panel1.Controls.Add(picture);
+            compareSplit.Panel1.Controls.Add(caption);
+            compareSplit.Panel1.Controls.Add(buttons);
+            compareSplit.Panel2.Controls.Add(otherGrid);
+            compareSplit.Panel2.Controls.Add(otherDecks);
+            compareSplit.Panel2Collapsed = !settings.compare;
 
             status.Dock = DockStyle.Bottom;
             status.Height = px(24);
 
             // Docking is applied from the last control added to the first.
             Controls.Add(split);
+            Controls.Add(toolRow);
             Controls.Add(deckRow);
             Controls.Add(importRow);
             Controls.Add(status);
-            Load += delegate { split.SplitterDistance = (int)(split.Width * 0.55); };
+            Load += delegate { Arrange(); };
 
             import.Click += async delegate { await ImportDeck(link.Text, settings.site); };
             link.KeyDown += async (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; await ImportDeck(link.Text, settings.site); } };
             options.Click += delegate { OpenSettings(); };
             decks.SelectedIndexChanged += delegate { ShowDeck(); };
             filter.TextChanged += delegate { FillGrid(); };
+            sort.SelectedIndexChanged += async delegate { if (!filling) await SortChanged(); };
+            otherDecks.SelectedIndexChanged += delegate { if (!filling) { OfferSorts(); FillGrid(); } };
+            copyList.Click += delegate { CopyList(); };
+            savePicture.Click += delegate { SaveDeckPicture(); };
             delete.Click += delegate { DeleteDeck(); };
             statistics.Click += async delegate { await OpenStats(); };
             openFolder.Click += delegate
@@ -372,7 +402,18 @@ namespace DeckViewer
                 var path = Current == null ? library.Root : library.FolderPath(Current.folder);
                 Process.Start("explorer.exe", "\"" + path + "\"");
             };
-            grid.SelectedIndexChanged += delegate { ShowCard(); };
+            foreach (var list in new[] { grid, otherGrid })
+            {
+                var chosen = list;
+                chosen.SelectedIndexChanged += delegate
+                {
+                    if (filling || chosen.SelectedItems.Count == 0) return;
+                    active = chosen;
+                    ShowCard();
+                };
+                // Clicking the card that is already selected in the other list shows it again.
+                chosen.MouseClick += delegate { if (active != chosen) { active = chosen; ShowCard(); } };
+            }
             previous.Click += delegate { Step(-1); };
             next.Click += delegate { Step(1); };
             rotate.Click += delegate { Rotate(); };
@@ -408,9 +449,31 @@ namespace DeckViewer
                 if (dialog.ShowDialog(this) == DialogResult.OK) ApplySettings(dialog.Chosen);
         }
 
+        // Column widths: the large card keeps the middle when a second deck is shown.
+        void Arrange()
+        {
+            try
+            {
+                split.SplitterDistance = (int)(split.Width * (settings.compare ? 0.34 : 0.55));
+                if (settings.compare) compareSplit.SplitterDistance = (int)(compareSplit.Width * 0.48);
+            }
+            catch (InvalidOperationException) { }   // window too small for these widths: keep what there is
+            catch (ArgumentException) { }
+        }
+
         void ApplySettings(Settings chosen)
         {
+            var compareChanged = chosen.compare != settings.compare;
             settings = chosen;
+            if (compareChanged)
+            {
+                compareSplit.Panel2Collapsed = !settings.compare;
+                Arrange();
+                active = grid;
+                FillOtherDecks();
+                OfferSorts();
+                FillGrid();
+            }
             Theme.Apply(this, settings.Dark);
             // Changing the theme recreates some boxes, which drops their hints.
             ShowLinkHint();
@@ -447,39 +510,122 @@ namespace DeckViewer
         {
             busy = value;
             import.Enabled = decks.Enabled = !value;
+            otherDecks.Enabled = sort.Enabled = !value;
             delete.Enabled = !value && Current != null;
-            statistics.Enabled = !value && Current != null;
+            statistics.Enabled = copyList.Enabled = savePicture.Enabled = !value && Current != null;
         }
 
         void RefreshDecks(string select)
         {
             var list = library.List();
+            filling = true;
             decks.BeginUpdate();
             decks.Items.Clear();
             foreach (var deck in list) decks.Items.Add(deck);
             decks.EndUpdate();
-            var index = list.FindIndex(d => d.folder == select);
-            if (list.Count > 0) decks.SelectedIndex = Math.Max(0, index);
-            else
+            if (list.Count > 0) decks.SelectedIndex = Math.Max(0, list.FindIndex(d => d.folder == select));
+            ForgetThumbnails();          // images may have been added or replaced
+            FillOtherDecks(list);        // after the first deck is chosen, so the second can differ from it
+            filling = false;
+            ShowDeck();
+            if (list.Count == 0) Say("No decks yet. Pick the site, enter a deck code or link, and press Import.");
+        }
+
+        void FillOtherDecks(List<Deck> list = null)
+        {
+            if (list == null) list = decks.Items.Cast<Deck>().ToList();
+            var keep = Other == null ? null : Other.folder;
+            var current = Current == null ? null : Current.folder;
+            var wasFilling = filling;
+            filling = true;
+            otherDecks.Items.Clear();
+            foreach (var deck in list) otherDecks.Items.Add(deck);
+            var index = list.FindIndex(d => d.folder == keep);
+            if (index < 0) index = list.FindIndex(d => d.folder != current);
+            if (list.Count > 0) otherDecks.SelectedIndex = Math.Max(0, index);
+            filling = wasFilling;
+        }
+
+        Deck Other { get { return otherDecks.SelectedItem as Deck; } }
+        Deck Compared { get { return settings.compare ? Other : null; } }
+        Deck ActiveDeck { get { return active == otherGrid ? Compared : Current; } }
+        string SortBy { get { return sort.SelectedItem as string ?? DeckTools.DeckOrder; } }
+
+        // The sorts that make sense for the game or games on screen.
+        void OfferSorts()
+        {
+            var chosen = SortBy;
+            var names = Current == null ? new[] { DeckTools.DeckOrder } : DeckTools.SortsFor(Current.game);
+            if (Current != null && Compared != null)
+                names = names.Union(DeckTools.SortsFor(Compared.game)).ToArray();
+            filling = true;
+            sort.Items.Clear();
+            sort.Items.AddRange(names);
+            sort.SelectedIndex = Math.Max(0, Array.IndexOf(names, chosen));
+            filling = false;
+        }
+
+        async Task SortChanged()
+        {
+            if (SortBy != DeckTools.DeckOrder && SortBy != DeckTools.ByCount)
             {
-                ShowDeck();
-                Say("No decks yet. Pick the site, enter a deck code or link, and press Import.");
+                // Decks imported before sorting existed have to be read again for these.
+                foreach (var old in new[] { Current, Compared }.Where(d => d != null && !d.sortValues).Distinct().ToList())
+                {
+                    var answer = MessageBox.Show(this,
+                        "\"" + old + "\" was imported before sorting was added.\n\nRead it from Deck Log again now? Images you already have are kept.",
+                        "Sort cards", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                    if (answer != DialogResult.Yes) break;
+                    await Reread(old);
+                }
             }
+            FillGrid();
+        }
+
+        // Imports a deck again without losing the choice of decks and sort on screen.
+        async Task Reread(Deck deck)
+        {
+            var main = Current == null ? null : Current.folder;
+            var other = Other == null ? null : Other.folder;
+            var chosen = SortBy;
+            var site = deck.folder.EndsWith("-jp") ? "jp" : deck.folder.EndsWith("-ja") ? "ja" : "en";
+            await ImportDeck(deck.code, site);
+            filling = true;
+            decks.SelectedIndex = decks.Items.Cast<Deck>().ToList().FindIndex(d => d.folder == main);
+            otherDecks.SelectedIndex = otherDecks.Items.Cast<Deck>().ToList().FindIndex(d => d.folder == other);
+            filling = false;
+            ShowDeck();
+            var index = sort.Items.IndexOf(chosen);
+            filling = true;
+            if (index >= 0) sort.SelectedIndex = index;
+            filling = false;
         }
 
         void ShowDeck()
         {
+            if (filling) return;
             delete.Enabled = !busy && Current != null;
-            statistics.Enabled = !busy && Current != null;
+            statistics.Enabled = copyList.Enabled = savePicture.Enabled = !busy && Current != null;
+            active = grid;
+            OfferSorts();
             FillGrid();
         }
 
-        Bitmap Thumbnail(Card card)
+        void ForgetThumbnails()
         {
+            foreach (var old in thumbnails.Values) old.Dispose();
+            thumbnails.Clear();
+        }
+
+        Bitmap Thumbnail(Deck deck, Card card)
+        {
+            var path = library.CardPath(deck, card);
+            Bitmap result;
+            if (thumbnails.TryGetValue(path, out result)) return result;
             var size = thumbs.ImageSize;
-            var result = new Bitmap(size.Width, size.Height);
+            result = new Bitmap(size.Width, size.Height);
             using (var g = Graphics.FromImage(result))
-            using (var image = Library.LoadImage(library.CardPath(Current, card)))
+            using (var image = Library.LoadImage(path))
             {
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                 if (image == null)
@@ -496,21 +642,24 @@ namespace DeckViewer
                     g.DrawImage(image, (size.Width - w) / 2, (size.Height - h) / 2, w, h);
                 }
             }
+            thumbnails[path] = result;
             return result;
         }
 
-        void FillGrid()
+        // One list of cards. When comparing, cards whose copies differ from the other deck are marked.
+        void Fill(ListView list, ImageList images, Deck deck, Deck against)
         {
-            grid.BeginUpdate();
-            grid.Items.Clear();
-            grid.Groups.Clear();
-            thumbs.Images.Clear();
-            var deck = Current;
+            list.BeginUpdate();
+            list.Items.Clear();
+            list.Groups.Clear();
+            images.Images.Clear();
             if (deck != null)
             {
                 var term = filter.Text.Trim().ToLowerInvariant();
                 var groups = new Dictionary<string, ListViewGroup>();
-                foreach (var card in deck.cards)
+                var mine = DeckTools.Copies(deck);
+                var theirs = against == null ? null : DeckTools.Copies(against);
+                foreach (var card in DeckTools.Sorted(deck, SortBy))
                 {
                     if (term.Length > 0 && !(card.name + " " + card.number).ToLowerInvariant().Contains(term)) continue;
                     ListViewGroup group;
@@ -518,25 +667,43 @@ namespace DeckViewer
                     {
                         group = new ListViewGroup(card.section ?? "");
                         groups[card.section ?? ""] = group;
-                        grid.Groups.Add(group);
+                        list.Groups.Add(group);
                     }
-                    using (var thumb = Thumbnail(card))
+                    images.Images.Add(Thumbnail(deck, card));
+                    var note = "";
+                    var differs = false;
+                    if (theirs != null)
                     {
-                        thumbs.Images.Add(thumb);
-                        var handle = thumbs.Handle;    // copies the picture before it is disposed
+                        int there;
+                        theirs.TryGetValue(card.number ?? "", out there);
+                        differs = there != mine[card.number ?? ""];
+                        if (differs) note = there == 0 ? " (only here)" : " (other ×" + there + ")";
                     }
-                    grid.Items.Add(new ListViewItem("×" + card.count + "  " + card.name, thumbs.Images.Count - 1, group) {
-                        Tag = card, ToolTipText = card.number + "  " + card.name });
+                    var item = new ListViewItem("×" + card.count + note + "  " + card.name, images.Images.Count - 1, group) {
+                        Tag = card, ToolTipText = card.number + "  " + card.name + note };
+                    if (differs) item.ForeColor = settings.Dark ? Color.Orange : Color.FromArgb(176, 84, 0);
+                    list.Items.Add(item);
                 }
             }
-            grid.EndUpdate();
-            if (grid.Items.Count > 0) grid.Items[0].Selected = true;
-            else ShowCard();
+            list.EndUpdate();
         }
 
-        Card Selected { get { return grid.SelectedItems.Count > 0 ? (Card)grid.SelectedItems[0].Tag : null; } }
+        void FillGrid()
+        {
+            if (filling) return;
+            filling = true;
+            Fill(grid, thumbs, Current, Compared);
+            if (settings.compare) Fill(otherGrid, otherThumbs, Compared, Current);
+            else { otherGrid.Items.Clear(); otherThumbs.Images.Clear(); }
+            filling = false;
+            if (active == otherGrid && otherGrid.Items.Count == 0) active = grid;
+            if (active.Items.Count > 0) active.Items[0].Selected = true;
+            ShowCard();
+        }
 
-        string RotationKey(Card card) { return Current.folder + "/" + card.file; }
+        Card Selected { get { return active.SelectedItems.Count > 0 ? (Card)active.SelectedItems[0].Tag : null; } }
+
+        string RotationKey(Card card) { return ActiveDeck.folder + "/" + card.file; }
 
         void ShowCard()
         {
@@ -545,12 +712,13 @@ namespace DeckViewer
             if (old != null) old.Dispose();
 
             var card = Selected;
-            previous.Enabled = next.Enabled = grid.Items.Count > 1;
+            var deck = ActiveDeck;
+            previous.Enabled = next.Enabled = active.Items.Count > 1;
             rotate.Enabled = false;
-            if (card == null || Current == null) { caption.Text = ""; return; }
+            if (card == null || deck == null) { caption.Text = ""; return; }
 
             caption.Text = card.number + "   " + card.name + "   ×" + card.count;
-            var image = Library.LoadImage(library.CardPath(Current, card));
+            var image = Library.LoadImage(library.CardPath(deck, card));
             if (image == null) { caption.Text += "   (image not downloaded: import the deck again)"; return; }
             int turned;
             if (rotations.TryGetValue(RotationKey(card), out turned))
@@ -572,12 +740,48 @@ namespace DeckViewer
 
         void Step(int by)
         {
-            if (grid.Items.Count == 0) return;
-            var index = grid.SelectedIndices.Count > 0 ? grid.SelectedIndices[0] : 0;
-            index = (index + by + grid.Items.Count) % grid.Items.Count;
-            grid.Items[index].Selected = true;
-            grid.Items[index].Focused = true;
-            grid.EnsureVisible(index);
+            if (active.Items.Count == 0) return;
+            // Step in the order shown on screen, which is by section.
+            var shown = active.Groups.Cast<ListViewGroup>().SelectMany(g => g.Items.Cast<ListViewItem>()).ToList();
+            var index = active.SelectedItems.Count > 0 ? shown.IndexOf(active.SelectedItems[0]) : 0;
+            var item = shown[(index + by + shown.Count) % shown.Count];
+            item.Selected = true;
+            item.Focused = true;
+            item.EnsureVisible();
+        }
+
+        void CopyList()
+        {
+            var deck = Current;
+            if (deck == null) return;
+            try
+            {
+                Clipboard.SetText(DeckTools.ListText(deck));
+                Say("Copied the deck list of \"" + deck + "\".");
+            }
+            catch (ExternalException) { Say("Another program is using the clipboard. Try again.", true); }
+        }
+
+        void SaveDeckPicture()
+        {
+            var deck = Current;
+            if (deck == null) return;
+            var name = Regex.Replace((string.IsNullOrEmpty(deck.title) ? "deck" : deck.title) + " " + deck.folder,
+                "[\\\\/:*?\"<>|\\x00-\\x1f]", "_");
+            using (var dialog = new SaveFileDialog { Filter = "PNG picture|*.png", FileName = name + ".png", Title = "Save deck picture" })
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                try
+                {
+                    UseWaitCursor = true;
+                    using (var image = DeckTools.Picture(deck, DeckTools.Sorted(deck, SortBy),
+                        card => Library.LoadImage(library.CardPath(deck, card)), settings.Dark))
+                        image.Save(dialog.FileName, System.Drawing.Imaging.ImageFormat.Png);
+                    Say("Saved " + dialog.FileName);
+                }
+                catch (Exception e) { Say("Could not save the picture: " + e.Message, true); }
+                finally { UseWaitCursor = false; }
+            }
         }
 
         async Task OpenStats()

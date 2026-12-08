@@ -1,5 +1,7 @@
 # Downloaded decks: card art belongs to Bushiroad and other rights holders, never commit it
 decks/
+# ...except the made-up decks the checks use
+!tests/decks/
 
 # Logs
 *.log

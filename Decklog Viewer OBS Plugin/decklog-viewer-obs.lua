@@ -14,7 +14,12 @@ local shell32 = ffi.load("shell32")
 
 local PORT = 17817
 local HIDE = 0 -- SW_HIDE: no console window
-local hotkey = obs.OBS_INVALID_HOTKEY_ID
+-- The first id is the original one, so an existing key binding keeps working.
+local hotkeys = {
+    { id = "bushinavi_hide_card", label = "Decklog Viewer: remove card from screen", query = "" },
+    { id = "decklog_hide_player1", label = "Decklog Viewer: remove Player 1 from screen", query = "?player=1" },
+    { id = "decklog_hide_player2", label = "Decklog Viewer: remove Player 2 from screen", query = "?player=2" },
+}
 
 -- OBS gives paths as UTF-8; Windows needs UTF-16 or accented and Japanese folder names break.
 local function wide(text)
@@ -44,31 +49,38 @@ local function start_server()
         folder .. "startup.log and server.log")
 end
 
-local function hide_card(pressed)
-    if not pressed then return end
-    run_hidden("curl.exe", string.format(
-        '-s -m 5 -H "X-Bushi: 1" -d "" http://localhost:%d/api/hide', PORT))
+local function hide(query)
+    return function(pressed)
+        if not pressed then return end
+        run_hidden("curl.exe", string.format(
+            '-s -m 5 -H "X-Bushi: 1" -d "" http://localhost:%d/api/hide%s', PORT, query))
+    end
 end
 
 function script_description()
     return string.format(
         "<b>Decklog Viewer OBS Plugin</b><br><br>" ..
         "Control panel (Docks &gt; Custom Browser Docks): http://localhost:%d/<br>" ..
-        "Overlay (Browser source): http://localhost:%d/overlay<br><br>" ..
-        "Set the remove-card hotkey under Settings &gt; Hotkeys.<br>" ..
-        "Problems are recorded in startup.log and server.log next to this script.", PORT, PORT)
+        "Player 1 overlay (Browser source): http://localhost:%d/overlay<br>" ..
+        "Player 2 overlay (Browser source): http://localhost:%d/overlay?player=2<br><br>" ..
+        "Set the remove hotkeys under Settings &gt; Hotkeys.<br>" ..
+        "Problems are recorded in startup.log and server.log next to this script.", PORT, PORT, PORT)
 end
 
 function script_load(settings)
     start_server()
-    hotkey = obs.obs_hotkey_register_frontend("bushinavi_hide_card", "Decklog Viewer: remove card from screen", hide_card)
-    local saved = obs.obs_data_get_array(settings, "bushinavi_hide_card")
-    obs.obs_hotkey_load(hotkey, saved)
-    obs.obs_data_array_release(saved)
+    for _, key in ipairs(hotkeys) do
+        key.handle = obs.obs_hotkey_register_frontend(key.id, key.label, hide(key.query))
+        local saved = obs.obs_data_get_array(settings, key.id)
+        obs.obs_hotkey_load(key.handle, saved)
+        obs.obs_data_array_release(saved)
+    end
 end
 
 function script_save(settings)
-    local saved = obs.obs_hotkey_save(hotkey)
-    obs.obs_data_set_array(settings, "bushinavi_hide_card", saved)
-    obs.obs_data_array_release(saved)
+    for _, key in ipairs(hotkeys) do
+        local saved = obs.obs_hotkey_save(key.handle)
+        obs.obs_data_set_array(settings, key.id, saved)
+        obs.obs_data_array_release(saved)
+    end
 end

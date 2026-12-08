@@ -16,6 +16,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Check that the viewer and the plugin agree
+        shell: powershell
+        run: .\tests\check.ps1
+
       - name: Build Decklog Viewer.exe
         shell: cmd
         run: call "Decklog Viewer\build.cmd"

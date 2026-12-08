@@ -1,0 +1,9 @@
+{"game":"VG","deck_param1":"P","deck_param2":"none",
+ "list":[
+  {"num":4,"slot":0,"g_param":{"g0":4,"g1":1,"g4":1}},
+  {"num":4,"slot":0,"g_param":{"g0":3,"g1":1}}
+ ],
+ "sub_list":[
+  {"num":3,"slot":0,"g_param":{"g4":1}},
+  {"num":2,"slot":0,"g_param":{}}
+ ]}

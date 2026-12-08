@@ -32,6 +32,7 @@ trap {
 }
 
 . (Join-Path $Root 'stats.ps1')
+. (Join-Path $Root 'cards.ps1')
 
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 Add-Type -AssemblyName System.Net.Http
@@ -94,9 +95,10 @@ $Sites.jp.Images = @{
 }
 $Sites.ja.Images = $Sites.jp.Images
 
-# What is currently on screen. $null means nothing.
-$script:Visible = $null
-$script:Revision = 0
+# Each player has a slot of their own with its own browser source. Visible $null means nothing.
+$script:Slots = @{}
+foreach ($player in 1, 2) { $script:Slots[$player] = @{ Visible = $null; Revision = 0; Expires = $null } }
+$AutoHideSeconds = 15
 
 # ---------------------------------------------------------------------------
 # Deck handling
@@ -123,12 +125,6 @@ function Read-Deck([string]$Folder) {
     $file = Join-Path (Get-FolderPath $Folder) 'deck.json'
     if (-not [IO.File]::Exists($file)) { throw "Deck $Folder has not been imported." }
     return [IO.File]::ReadAllText($file, $Utf8) | ConvertFrom-Json
-}
-
-function Get-SafeName([string]$Text) {
-    $clean = ($Text -replace '[\\/:*?"<>|\x00-\x1f]', '_').Trim(' ', '.')
-    if ($clean.Length -gt 60) { $clean = $clean.Substring(0, 60).Trim(' ', '.') }
-    return $clean
 }
 
 function Add-Job($Context, $Task, [string]$Kind, $Info) {
@@ -171,10 +167,7 @@ function Complete-Import($ref, [byte[]]$Bytes) {
             if (-not $item -or -not $item.img) { continue }
             $img = "$($item.img)".TrimStart('/')
             if ($img -match '\.\.|:|\\') { continue }
-            $ext = [IO.Path]::GetExtension($img).ToLower()
-            if ($ext -notin '.png', '.jpg', '.jpeg', '.webp', '.gif') { $ext = '.png' }
             $idx = $cards.Count
-            $label = Get-SafeName "$($item.card_number) $($item.name)"
             [void]$cards.Add([ordered]@{
                 idx     = $idx
                 section = $section.Label
@@ -182,7 +175,7 @@ function Complete-Import($ref, [byte[]]$Bytes) {
                 name    = "$($item.name)"
                 count   = [int]$item.num
                 url     = $site.Images[$game] + $img
-                file    = ('{0:D3} {1}{2}' -f ($idx + 1), $label, $ext)
+                file    = Get-CardFileName "$($item.card_number)" "$($item.name)" $img
             })
         }
     }
@@ -197,14 +190,11 @@ function Complete-Import($ref, [byte[]]$Bytes) {
     }
     $dir = Get-FolderPath $folder
     [void][IO.Directory]::CreateDirectory($dir)
-    # Remove images left over from an earlier version of this deck whose names no longer match.
-    $keep = @($cards | ForEach-Object { $_.file }) + 'deck.json'
-    foreach ($old in [IO.Directory]::GetFiles($dir)) {
-        $name = [IO.Path]::GetFileName($old)
-        if ($name -match '^\d{3} ' -and $keep -notcontains $name) { [IO.File]::Delete($old) }
-    }
+    # No readable earlier list means nothing to rename or delete.
+    $previous = try { (Read-Deck $folder).cards } catch { @() }
+    Update-DeckFiles $dir $previous $deck.cards
     [IO.File]::WriteAllText((Join-Path $dir 'deck.json'), (ConvertTo-Json -InputObject $deck -Depth 8), $Utf8)
-    if ($script:Visible -and $script:Visible.folder -eq $folder) { Set-Visible $null }
+    Hide-Deck $folder
     return $deck
 }
 
@@ -261,7 +251,7 @@ function Complete-Job($Job) {
 function Remove-Deck([string]$Folder) {
     $deck = Read-Deck $Folder
     $dir = Get-FolderPath $Folder
-    if ($script:Visible -and $script:Visible.folder -eq $Folder) { Set-Visible $null }
+    Hide-Deck $Folder
     foreach ($card in @($deck.cards)) {
         foreach ($path in (Join-Path $dir $card.file), (Join-Path $dir "$($card.file).part")) {
             if ([IO.File]::Exists($path)) { [IO.File]::Delete($path) }
@@ -282,14 +272,43 @@ function Get-DeckSummaries {
     return , $result
 }
 
-function Set-Visible($Value) {
-    $script:Visible = $Value
-    $script:Revision++
+function Set-Visible([int]$Player, $Value, [bool]$AutoHide = $false) {
+    $slot = $script:Slots[$Player]
+    $slot.Visible = $Value
+    $slot.Revision++
+    $slot.Expires = if ($Value -and $AutoHide) { [DateTime]::UtcNow.AddSeconds($AutoHideSeconds) } else { $null }
+}
+
+# Takes a deck off both players' screens.
+function Hide-Deck([string]$Folder) {
+    foreach ($player in 1, 2) {
+        $shown = $script:Slots[$player].Visible
+        if ($shown -and $shown.folder -eq $Folder) { Set-Visible $player $null }
+    }
+}
+
+function Hide-Expired {
+    foreach ($player in 1, 2) {
+        $expires = $script:Slots[$player].Expires
+        if ($expires -and [DateTime]::UtcNow -ge $expires) { Set-Visible $player $null }
+    }
 }
 
 function Get-State {
-    # The stamp lets the overlay notice a server restart, where the revision starts again at 0.
-    return [ordered]@{ revision = "$PID-$($script:Revision)"; visible = $script:Visible }
+    $players = foreach ($player in 1, 2) {
+        $slot = $script:Slots[$player]
+        $left = if ($slot.Expires) { [int][Math]::Ceiling(($slot.Expires - [DateTime]::UtcNow).TotalSeconds) } else { $null }
+        # The stamp lets the overlay notice a server restart, where the revision starts again at 0.
+        [ordered]@{ revision = "$PID-$($slot.Revision)"; visible = $slot.Visible; hidesIn = $left }
+    }
+    return [ordered]@{ players = @($players) }
+}
+
+# 1 unless 2 is asked for.
+function Get-Player($Value) {
+    if (-not "$Value") { return 1 }
+    if (@('1', '2') -notcontains "$Value") { throw 'Player must be 1 or 2.' }
+    return [int]"$Value"
 }
 
 # ---------------------------------------------------------------------------
@@ -320,6 +339,9 @@ function Invoke-Request($Context) {
         }
         if ($path -eq '/stats.js') {
             return Send-Bytes $response ([IO.File]::ReadAllBytes((Join-Path $Root 'web\stats.js'))) 'text/javascript; charset=utf-8'
+        }
+        if ($path -eq '/decklist.js') {
+            return Send-Bytes $response ([IO.File]::ReadAllBytes((Join-Path $Root 'web\decklist.js'))) 'text/javascript; charset=utf-8'
         }
         if ($path -eq '/overlay') {
             return Send-Bytes $response ([IO.File]::ReadAllBytes((Join-Path $Root 'web\overlay.html'))) 'text/html; charset=utf-8'
@@ -355,25 +377,40 @@ function Invoke-Request($Context) {
             if (-not [IO.File]::Exists($found.Path)) { throw 'That card image has not been downloaded.' }
             $rotate = [int]$body.rotate    # degrees clockwise; 0 when not given
             if (@(0, 90, 180, 270) -notcontains $rotate) { throw 'Rotation must be 0, 90, 180 or 270.' }
-            Set-Visible ([ordered]@{
+            Set-Visible (Get-Player $body.player) ([ordered]@{
                 folder = [string]$body.folder; idx = [int]$body.idx; name = [string]$found.Card.name
                 file = [string]$found.Card.file; rotate = $rotate
-            })
+            }) ([bool]$body.autoHide)
             return Send-Json $response (Get-State)
         }
-        if ($path -eq '/api/show-stats') {
+        if ($path -eq '/api/show-stats' -or $path -eq '/api/show-deck') {
             $deck = Read-Deck $body.folder
-            if (-not $deck.stats) { throw 'That deck has no stats. Import it again.' }
+            $type = if ($path -eq '/api/show-stats') { 'stats' } else { 'deck' }
+            if ($type -eq 'stats' -and -not $deck.stats) { throw 'That deck has no stats. Import it again.' }
             $title = if ($deck.title) { [string]$deck.title } else { [string]$deck.folder }
-            # idx -1 matches no card; the overlay draws the picture from the deck's saved stats.
-            Set-Visible ([ordered]@{
-                type = 'stats'; folder = [string]$body.folder; idx = -1; name = "$title - stats"; file = ''; rotate = 0
+            $label = if ($type -eq 'stats') { 'stats' } else { 'deck list' }
+            # idx -1 matches no card; the overlay draws the picture from the saved deck.
+            Set-Visible (Get-Player $body.player) ([ordered]@{
+                type = $type; folder = [string]$body.folder; idx = -1; name = "$title - $label"; file = ''; rotate = 0
                 dark = [bool]$body.dark
-            })
+            }) ([bool]$body.autoHide)
+            return Send-Json $response (Get-State)
+        }
+        if ($path -eq '/api/auto-hide') {
+            # Applies the dock's checkbox to whatever is on screen now.
+            foreach ($player in 1, 2) {
+                $slot = $script:Slots[$player]
+                if (-not $slot.Visible) { continue }
+                $slot.Expires = if ($body.on) { [DateTime]::UtcNow.AddSeconds($AutoHideSeconds) } else { $null }
+            }
             return Send-Json $response (Get-State)
         }
         if ($path -eq '/api/hide') {
-            Set-Visible $null
+            # ?player=1 or ?player=2 (hotkeys) or {"player": n} (dock); neither clears both.
+            $which = "$($request.QueryString['player'])"
+            if (-not $which -and $body) { $which = "$($body.player)" }
+            $players = if ($which) { @(Get-Player $which) } else { @(1, 2) }
+            foreach ($player in $players) { Set-Visible $player $null }
             return Send-Json $response (Get-State)
         }
     }
@@ -401,6 +438,7 @@ try {
         # Wake for a new browser request, a finished background job, or every half second.
         $tasks = [Threading.Tasks.Task[]](@($pending) + @($script:Jobs | ForEach-Object { $_.Task }))
         [void][Threading.Tasks.Task]::WaitAny($tasks, 500)
+        Hide-Expired
 
         foreach ($job in @($script:Jobs | Where-Object { $_.Task.IsCompleted })) {
             $script:Jobs.Remove($job)

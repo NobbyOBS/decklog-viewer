@@ -1,0 +1,18 @@
+vanguard-premium-g
+Regulation: Premium
+Clan: Not specified
+
+Grade
+  0: 0
+  1: 0
+  2: 0
+  3: 4
+  4+: 4
+
+Normal Unit: 8
+Trigger Unit: 0
+Order: 0
+8 / 50 pcs
+
+G Unit: 7
+5 / 16 pcs
