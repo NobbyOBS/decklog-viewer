@@ -30,10 +30,13 @@ Double-click **`Decklog Viewer.exe`**. If it is not there yet, double-click `bui
 ## Compare two decks
 
 In **Settings**, set **Second deck (compare)** to **Show**. The second deck appears to the right of
-the large card with its own drop-down. Click a card on either side to see it in the middle. Cards
-whose number of copies differs are shown in orange, marked **only here** or with the other deck's
-count. Cards are matched by card number, so a reprint with a different number counts as different.
-Sorting and filtering apply to both sides.
+the large card with its own drop-down. Click a card on either side to see it in the middle. Sorting
+and filtering apply to both sides.
+
+To mark what differs, also set **Highlight differences** to **On** (it is off to start with). Cards
+whose number of copies differs are then shown in orange, marked **only here** or with the other
+deck's count. This is most useful for two versions of one deck. Cards are matched by card number, so
+a reprint with a different number counts as different.
 
 ## Deck stats
 
@@ -64,6 +67,7 @@ Press **Settings**, make your choices, then **Save**:
 - **Default site for deck codes:** **EN**, **JP**, or **JP (EN Site)**.
 - **Appearance:** **Light** or **Dark**.
 - **Second deck (compare):** **Hide** or **Show**.
+- **Highlight differences:** **Off** or **On**; applies while the second deck is shown.
 
 These are remembered in `decks\settings.json`. In dark mode the card list's scroll bar and the delete
 confirmation box stay light.

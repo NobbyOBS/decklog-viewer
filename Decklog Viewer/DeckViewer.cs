@@ -464,6 +464,7 @@ namespace DeckViewer
         void ApplySettings(Settings chosen)
         {
             var compareChanged = chosen.compare != settings.compare;
+            var highlightChanged = chosen.highlight != settings.highlight;
             settings = chosen;
             if (compareChanged)
             {
@@ -474,6 +475,7 @@ namespace DeckViewer
                 OfferSorts();
                 FillGrid();
             }
+            else if (highlightChanged) FillGrid();
             Theme.Apply(this, settings.Dark);
             // Changing the theme recreates some boxes, which drops their hints.
             ShowLinkHint();
@@ -646,7 +648,7 @@ namespace DeckViewer
             return result;
         }
 
-        // One list of cards. When comparing, cards whose copies differ from the other deck are marked.
+        // One list of cards. Given a deck to compare against, cards whose copies differ from it are marked.
         void Fill(ListView list, ImageList images, Deck deck, Deck against)
         {
             list.BeginUpdate();
@@ -692,8 +694,8 @@ namespace DeckViewer
         {
             if (filling) return;
             filling = true;
-            Fill(grid, thumbs, Current, Compared);
-            if (settings.compare) Fill(otherGrid, otherThumbs, Compared, Current);
+            Fill(grid, thumbs, Current, settings.highlight ? Compared : null);
+            if (settings.compare) Fill(otherGrid, otherThumbs, Compared, settings.highlight ? Current : null);
             else { otherGrid.Items.Clear(); otherThumbs.Images.Clear(); }
             filling = false;
             if (active == otherGrid && otherGrid.Items.Count == 0) active = grid;
