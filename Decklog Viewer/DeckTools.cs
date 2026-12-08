@@ -98,11 +98,15 @@ namespace DeckViewer
             return ordered.ThenBy(c => last(c.grade)).ToList();
         }
 
-        // Copies of each card number in a deck, whichever section it is in.
+        // Copies of each card name in a deck: every printing and every section counts together.
         public static Dictionary<string, int> Copies(Deck deck)
         {
-            return deck.cards.GroupBy(c => c.number ?? "").ToDictionary(g => g.Key, g => g.Sum(c => c.count));
+            return deck.cards.GroupBy(NameKey, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.Sum(c => c.count), StringComparer.OrdinalIgnoreCase);
         }
+
+        // What makes two cards "the same" when comparing decks. The card number differs between printings.
+        public static string NameKey(Card card) { return (card.name ?? "").Trim(); }
 
         public static string ListText(Deck deck)
         {

@@ -35,8 +35,9 @@ and filtering apply to both sides.
 
 To mark what differs, also set **Highlight differences** to **On** (it is off to start with). Cards
 whose number of copies differs are then shown in orange, marked **only here** or with the other
-deck's count. This is most useful for two versions of one deck. Cards are matched by card number, so
-a reprint with a different number counts as different.
+deck's count. This is most useful for two versions of one deck. Cards are matched by **name**, so
+different printings of a card count as the same card, and copies are added up across them. Different
+cards that share a name, common in hololive, are also counted together.
 
 ## Deck stats
 

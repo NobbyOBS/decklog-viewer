@@ -677,9 +677,17 @@ namespace DeckViewer
                     if (theirs != null)
                     {
                         int there;
-                        theirs.TryGetValue(card.number ?? "", out there);
-                        differs = there != mine[card.number ?? ""];
-                        if (differs) note = there == 0 ? " (only here)" : " (other ×" + there + ")";
+                        var key = DeckTools.NameKey(card);
+                        theirs.TryGetValue(key, out there);
+                        var here = mine[key];
+                        differs = there != here;
+                        if (differs)
+                        {
+                            // Say the total too when this deck splits the card over several entries.
+                            var total = here != card.count ? "×" + here + " in all" : "";
+                            var elsewhere = there == 0 ? "only here" : "other ×" + there;
+                            note = " (" + (total.Length > 0 ? total + ", " : "") + elsewhere + ")";
+                        }
                     }
                     var item = new ListViewItem("×" + card.count + note + "  " + card.name, images.Images.Count - 1, group) {
                         Tag = card, ToolTipText = card.number + "  " + card.name + note };
