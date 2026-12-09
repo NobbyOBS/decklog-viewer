@@ -28,7 +28,7 @@ function Write-Log([string]$Message) {
 # Anything unexpected that would end the server is recorded first.
 trap {
     Write-Log "FATAL: $($_.Exception.Message) ($($_.InvocationInfo.PositionMessage -replace '\s+', ' '))"
-    exit 1
+    exit 2    # run-server.cmd starts the server again after 2
 }
 
 . (Join-Path $Root 'stats.ps1')

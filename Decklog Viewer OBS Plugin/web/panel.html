@@ -35,6 +35,8 @@
   #show #theme { flex: none; }
   #status { color: #a9adba; overflow-wrap: anywhere; font-size: 12px; }
   #status:empty { display: none; }
+  #offline { color: #ffd479; font-size: 12px; }
+  #offline[hidden] { display: none; }
   #status.error { color: #ff8c8c; }
   /* Never takes the mouse, so it cannot get in the way of a click. */
   #preview { position: fixed; z-index: 3; pointer-events: none; background: #111; border: 1px solid #666b7c; border-radius: 6px; box-shadow: 0 4px 18px #000c; overflow: hidden; }
@@ -82,6 +84,7 @@
     <button id="decklist" disabled>Deck list</button>
     <button id="theme"></button>
   </div>
+  <div id="offline" hidden>Card server is not responding. OBS restarts it if it crashed; if this stays, see startup.log and server.log.</div>
   <div id="status"></div>
 </header>
 <main id="cards"></main>
@@ -516,8 +519,17 @@ $('hide').onclick = async () => {
 
 // Keeps the highlight correct when the card is hidden by the OBS hotkey.
 setInterval(async () => {
-  try { take(await api('/api/state')); highlight(); } catch {}
+  try { take(await api('/api/state')); highlight(); setOffline(false); }
+  catch { setOffline(true); }
 }, 1000);
+
+// Shown after the server stops answering; the page recovers by itself when it is back.
+let wasOffline = false;
+function setOffline(down) {
+  $('offline').hidden = !down;
+  if (wasOffline && !down) refreshDecks().catch(() => {});
+  wasOffline = down;
+}
 
 (async () => {
   try {

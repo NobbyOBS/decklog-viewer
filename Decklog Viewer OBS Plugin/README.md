@@ -69,12 +69,15 @@ time you import them, so repoint any OBS source that used a file directly.
   below), or double-click `start-server.cmd` and read the message.
 - **Logs:** `server.log` records starts, stops and failed imports or downloads (it rolls over to
   `server.log.old` at 1 MB). `startup.log` holds the console output of the last launch from OBS,
-  including errors that stop the server before it can log. If a server was already running, OBS
-  cannot overwrite `startup.log`, which then still describes the earlier launch.
+  including errors that stop the server before it can log.
+- **The server stopped by itself:** OBS's script starts it again, up to 5 times, and the dock shows
+  "Card server is not responding" until it answers. If it keeps stopping, `server.log` says why.
 - **A download hangs:** it gives up after 30 seconds and the card controls keep working meanwhile.
   After three failures in a row the import stops; press **Import** again to fetch what is missing.
-- **Windows blocks the script** (for example after copying the folder from a download): right-click
-  `server.ps1` > Properties > Unblock, then the same for `stats.ps1` and `cards.ps1`.
+- **Windows blocks the script** (for example after copying the folder from a download): the OBS
+  script already starts the server with PowerShell's script policy bypassed for that one process, so
+  this only happens when a company policy forbids that. Then right-click `server.ps1` > Properties >
+  Unblock, and the same for `stats.ps1` and `cards.ps1`, or ask whoever manages the PC.
 - **Import stops working for every deck**: Deck Log has no public API; this uses the same address
   its own web page uses, which Bushiroad can change without notice.
 - **Port 17817 already used**: change `PORT` in `decklog-viewer-obs.lua`, `$Port` in `server.ps1`,

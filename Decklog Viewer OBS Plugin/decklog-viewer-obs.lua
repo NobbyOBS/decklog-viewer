@@ -39,12 +39,12 @@ end
 
 local function start_server()
     local folder = script_path():gsub("/", "\\")
-    -- Run through cmd so that errors from before the server can log anything (blocked or
-    -- broken script) still end up in startup.log.
+    -- run-server.cmd starts the server with the PowerShell script policy bypassed for that one
+    -- process, restarts it if it crashes, and writes anything printed before the server can log
+    -- (a blocked or broken script) to startup.log.
     run_hidden("cmd.exe", string.format(
-        '/s /c "powershell.exe -NoProfile -WindowStyle Hidden -File "%sserver.ps1" ' ..
-        '-Port %d -ParentPid %d > "%sstartup.log" 2>&1"',
-        folder, PORT, tonumber(ffi.C.GetCurrentProcessId()), folder))
+        '/s /c ""%srun-server.cmd" %d %d"',
+        folder, PORT, tonumber(ffi.C.GetCurrentProcessId())))
     obs.script_log(obs.LOG_INFO, "Starting card server. If the dock cannot connect, see " ..
         folder .. "startup.log and server.log")
 end

@@ -5,7 +5,7 @@ It is a normal Windows program: no OBS, no server, nothing to install.
 
 ## Run
 
-Double-click **`Decklog Viewer.exe`**. If it is not there yet, double-click `build.cmd` first.
+Double-click **`Decklog Viewer.exe`**. (Building from the source code? Double-click `build.cmd` first.)
 
 ## Use
 
@@ -84,8 +84,8 @@ You can move `Decklog Viewer.exe` anywhere; it makes its `decks` folder beside i
 
 ## Rebuild
 
-After editing any of the `.cs` files, close the program and run `build.cmd`. It uses the C# compiler that
-comes with Windows.
+Only needed when building from the source code in the repository: after editing any of the `.cs` files,
+close the program and run `build.cmd`. It uses the C# compiler that comes with Windows.
 
 Deck Log has no public API, so a change on Bushiroad's side could stop imports working. Card images
 belong to Bushiroad and the respective rights holders.
